@@ -1,678 +1,97 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import {
-  getAuth,
-  onAuthStateChanged,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signOut
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import {
-  getFirestore,
-  collection,
-  doc,
-  addDoc,
-  getDoc,
-  getDocs,
-  query,
-  where,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, addDoc, getDoc, getDocs, query, where, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const appRoot = document.querySelector("#app");
 const headerActions = document.querySelector("#header-actions");
 const toastEl = document.querySelector("#toast");
-const configReady = Boolean(
-  firebaseConfig.apiKey &&
-  firebaseConfig.projectId &&
-  firebaseConfig.apiKey !== "PASTE_YOUR_API_KEY" &&
-  firebaseConfig.projectId !== "YOUR_PROJECT_ID"
-);
-
+const configReady = firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.apiKey !== "PASTE_YOUR_API_KEY" && firebaseConfig.projectId !== "YOUR_PROJECT_ID";
 const REGIONS = [
-  { name: "Mondstadt", slug: "mondstadt", symbol: "✦", subs: ["Dragonspine", "Dornman Port"] },
-  { name: "Liyue", slug: "liyue", symbol: "◈", subs: ["The Chasm · Underground Mines", "Chenyu Vale"] },
-  { name: "Inazuma", slug: "inazuma", symbol: "◒", subs: ["Enkanomiya"] },
-  { name: "Sumeru", slug: "sumeru", symbol: "✺", subs: [] },
-  { name: "Fontaine", slug: "fontaine", symbol: "◇", subs: ["Sea of Bygone Eras"] },
-  { name: "Natlan", slug: "natlan", symbol: "⌁", subs: ["Ancient Sacred Mountain"] },
-  { name: "Nod-Krai", slug: "nod-krai", symbol: "☾", subs: ["Temple of Space", "Frost Moon"] },
-  { name: "Snezhnaya", slug: "snezhnaya", symbol: "❄", subs: [] }
+  { name: "Mondstadt", slug: "mondstadt", subs: ["Dragonspine", "Dornman Port"] },
+  { name: "Liyue", slug: "liyue", subs: ["The Chasm · Underground Mines", "Chenyu Vale"] },
+  { name: "Inazuma", slug: "inazuma", subs: ["Enkanomiya"] },
+  { name: "Sumeru", slug: "sumeru", subs: [] },
+  { name: "Fontaine", slug: "fontaine", subs: ["Sea of Bygone Eras"] },
+  { name: "Natlan", slug: "natlan", subs: ["Ancient Sacred Mountain"] },
+  { name: "Nod-Krai", slug: "nod-krai", subs: ["Temple of Space", "Frost Moon"] },
+  { name: "Snezhnaya", slug: "snezhnaya", subs: [] }
 ];
+let auth, db, currentUser = null, allCommissions = [], activeCommission = null, toastTimer;
 
-let auth;
-let db;
-let currentUser = null;
-let allCommissions = [];
-let activeCommission = null;
-let toastTimer;
-
-function toast(message, type = "") {
-  toastEl.textContent = message;
-  toastEl.className = `toast show ${type}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.className = "toast"; }, 3200);
-}
-
-function esc(value = "") {
-  return String(value).replace(/[&<>"']/g, char => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[char]));
-}
-
-function money(value) {
-  return new Intl.NumberFormat("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 2
-  }).format(Number(value) || 0);
-}
-
-function fmtDate(value) {
-  if (!value) return "—";
-  const date = value.toDate ? value.toDate() : new Date(value);
-  return Number.isNaN(date.getTime())
-    ? "—"
-    : date.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
-}
-
-function timestamp(item) {
-  return item.updatedAt?.toMillis?.() || item.createdAt?.toMillis?.() || 0;
-}
-
-function regionBySlug(slug) {
-  return REGIONS.find(region => region.slug === slug);
-}
-
-function getAmount(item) {
-  return Number(item.amount ?? item.totalAmount ?? 0) || 0;
-}
-
-function isDone(item) {
-  return Boolean(
-    item.done ??
-    (Array.isArray(item.quests) &&
-      item.quests.length > 0 &&
-      item.quests.every(quest => quest.status === "Completed"))
-  );
-}
-
-function isPaid(item) {
-  return Boolean(item.paid ?? (Number(item.paidAmount) >= getAmount(item) && getAmount(item) > 0));
-}
-
-function totals(items = allCommissions) {
-  return {
-    toCollect: items.filter(item => !isPaid(item)).reduce((sum, item) => sum + getAmount(item), 0),
-    collected: items.filter(isPaid).reduce((sum, item) => sum + getAmount(item), 0),
-    finished: items.filter(isDone).length,
-    active: items.filter(item => !isDone(item)).length,
-    total: items.reduce((sum, item) => sum + getAmount(item), 0)
-  };
-}
-
-function shareUrl() {
-  const url = new URL(window.location.href);
-  url.search = `?share=${encodeURIComponent(currentUser.uid)}`;
-  url.hash = "";
-  return url.toString();
-}
-
-function navigate(params = {}) {
-  const url = new URL(window.location.href);
-  url.search = new URLSearchParams(params).toString();
-  url.hash = "";
-  history.pushState({}, "", url);
-  document.body.classList.remove("sidebar-open");
-  route();
-}
-
-function syncNavigation() {
-  const params = new URLSearchParams(location.search);
-  let active = "home";
-  if (params.get("view") === "collect") active = "collect";
-  if (params.get("view") === "finished") active = "finished";
-  document.querySelectorAll("[data-nav]").forEach(button => {
-    button.classList.toggle("active", button.dataset.nav === active);
-  });
-}
-
+function toast(message, type = "") { toastEl.textContent = message; toastEl.className = `toast show ${type}`; clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.className = "toast", 3000); }
+function esc(value = "") { return String(value).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[c]); }
+function money(value) { return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(Number(value) || 0); }
+function fmtDate(value) { if (!value) return "—"; const d = value.toDate ? value.toDate() : new Date(value); return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-PH", { month:"short", day:"numeric", year:"numeric" }); }
+function regionBySlug(slug) { return REGIONS.find(r => r.slug === slug); }
+function getAmount(item) { return Number(item.amount ?? item.totalAmount ?? 0) || 0; }
+function isDone(item) { return Boolean(item.done ?? (Array.isArray(item.quests) && item.quests.length > 0 && item.quests.every(q => q.status === "Completed"))); }
+function isPaid(item) { return Boolean(item.paid ?? (Number(item.paidAmount) >= getAmount(item) && getAmount(item) > 0)); }
+function shareUrl(id) { const url = new URL(window.location.href); url.search = `?id=${encodeURIComponent(id)}`; url.hash = ""; return url.toString(); }
+function navigate(params = {}) { const url = new URL(window.location.href); url.search = new URLSearchParams(params).toString(); history.pushState({}, "", url); route(); }
 function setHeader() {
-  document.body.classList.toggle("is-public", !currentUser);
-  syncNavigation();
-
   if (currentUser) {
-    headerActions.innerHTML = `
-      <span class="user-email">${esc(currentUser.email || "Admin")}</span>
-      <button class="btn btn-quiet btn-small" id="logout-btn">Sign out</button>
-    `;
+    headerActions.innerHTML = `<span class="user-email">${esc(currentUser.email || "Admin")}</span><button class="btn btn-quiet btn-small" id="logout-btn">Sign out</button>`;
     document.querySelector("#logout-btn").addEventListener("click", () => signOut(auth));
-  } else {
-    headerActions.innerHTML = `<span class="header-note">CLIENT VIEW · READ ONLY</span>`;
-  }
+  } else headerActions.innerHTML = `<span class="header-note">CLIENT VIEW · READ ONLY</span>`;
 }
-
 function configScreen() {
-  setHeader();
-  appRoot.innerHTML = `
-    <section class="welcome-card">
-      <div class="eyebrow">SETUP REQUIRED</div>
-      <h1>Your commission workspace<br><span>starts here.</span></h1>
-      <p>Connect this tracker to your Firebase project to enable admin login, cloud saving, and read-only client share links.</p>
-      <div class="setup-steps">
-        <div><b>01</b><span>Create a Firebase project</span></div>
-        <div><b>02</b><span>Enable Email/Password Authentication and Firestore</span></div>
-        <div><b>03</b><span>Paste your web config into <code>firebase-config.js</code></span></div>
-      </div>
-      <p class="muted small">Publish the Firestore security rules before sharing client links.</p>
-    </section>
-  `;
+  appRoot.innerHTML = `<section class="welcome-card"><div class="eyebrow">SETUP REQUIRED</div><h1>Your commission workspace<br><span>starts here.</span></h1><p>Connect this tracker to your Firebase project to enable admin login, cloud saving, and read-only client share links.</p><div class="setup-steps"><div><b>01</b><span>Create a Firebase project</span></div><div><b>02</b><span>Enable Email/Password Authentication and Firestore</span></div><div><b>03</b><span>Paste your web config into <code>firebase-config.js</code></span></div></div><p class="muted small">Publish the Firestore security rules included with this update before sharing client links.</p></section>`;
 }
-
 function authScreen() {
   setHeader();
-  appRoot.innerHTML = `
-    <section class="auth-layout">
-      <div class="intro-panel">
-        <div class="eyebrow">YOUR WORK, CLEARLY TRACKED</div>
-        <h1>Every commission.<br><span>Every payment.</span></h1>
-        <p>A calm place to organize Genshin regions, track finished work, and keep clients updated.</p>
-        <div class="mini-stat-row">
-          <div><strong>01</strong><small>Track commissions</small></div>
-          <div><strong>02</strong><small>Mark as done</small></div>
-          <div><strong>03</strong><small>Track payments</small></div>
-        </div>
-      </div>
-      <div class="auth-card">
-        <div class="eyebrow">ADMIN WORKSPACE</div>
-        <h2 id="auth-title">Welcome back</h2>
-        <p class="muted" id="auth-subtitle">Sign in to manage your commissions.</p>
-        <form id="auth-form">
-          <label>Email address<input id="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
-          <label>Password<input id="password" type="password" autocomplete="current-password" minlength="6" placeholder="At least 6 characters" required></label>
-          <button class="btn btn-primary full" id="auth-submit">Sign in</button>
-        </form>
-        <p class="auth-switch"><span id="switch-copy">New here?</span> <button class="text-button" id="auth-switch">Create an account</button></p>
-        <p class="tiny muted">Clients do not need an account. They can only view a commission through its share link.</p>
-      </div>
-    </section>
-  `;
-
-  let creating = false;
-  const title = document.querySelector("#auth-title");
-  const subtitle = document.querySelector("#auth-subtitle");
-  const submit = document.querySelector("#auth-submit");
-  const switchCopy = document.querySelector("#switch-copy");
-  const switchButton = document.querySelector("#auth-switch");
-
-  switchButton.addEventListener("click", () => {
-    creating = !creating;
-    title.textContent = creating ? "Create your account" : "Welcome back";
-    subtitle.textContent = creating ? "Set up your private admin workspace." : "Sign in to manage your commissions.";
-    submit.textContent = creating ? "Create account" : "Sign in";
-    switchCopy.textContent = creating ? "Already registered?" : "New here?";
-    switchButton.textContent = creating ? "Sign in" : "Create an account";
-  });
-
-  document.querySelector("#auth-form").addEventListener("submit", async event => {
-    event.preventDefault();
-    submit.disabled = true;
-    try {
-      const email = document.querySelector("#email").value.trim();
-      const password = document.querySelector("#password").value;
-      if (creating) await createUserWithEmailAndPassword(auth, email, password);
-      else await signInWithEmailAndPassword(auth, email, password);
-    } catch (error) {
-      toast(authError(error), "error");
-      submit.disabled = false;
-    }
-  });
+  appRoot.innerHTML = `<section class="auth-layout"><div class="intro-panel"><div class="eyebrow">YOUR WORK, CLEARLY TRACKED</div><h1>Every commission.<br><span>Every payment.</span></h1><p>A simple place to organize Genshin regions, track finished work, and keep clients updated.</p><div class="mini-stat-row"><div><strong>01</strong><small>Track commissions</small></div><div><strong>02</strong><small>Mark as done</small></div><div><strong>03</strong><small>Track payments</small></div></div></div><div class="auth-card"><div class="eyebrow">ADMIN WORKSPACE</div><h2 id="auth-title">Welcome back</h2><p class="muted" id="auth-subtitle">Sign in to manage your commissions.</p><form id="auth-form"><label>Email address<input id="email" type="email" autocomplete="email" placeholder="you@example.com" required></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="6" placeholder="At least 6 characters" required></label><button class="btn btn-primary full" id="auth-submit">Sign in</button></form><p class="auth-switch"><span id="switch-copy">New here?</span> <button class="text-button" id="auth-switch">Create an account</button></p><p class="tiny muted">Clients do not need an account. They can only view a commission through its share link.</p></div></section>`;
+  let creating = false; const title = document.querySelector("#auth-title"), subtitle = document.querySelector("#auth-subtitle"), submit = document.querySelector("#auth-submit"), switchCopy = document.querySelector("#switch-copy"), switchBtn = document.querySelector("#auth-switch");
+  switchBtn.addEventListener("click", () => { creating = !creating; title.textContent = creating ? "Create your account" : "Welcome back"; subtitle.textContent = creating ? "Set up your private admin workspace." : "Sign in to manage your commissions."; submit.textContent = creating ? "Create account" : "Sign in"; switchCopy.textContent = creating ? "Already registered?" : "New here?"; switchBtn.textContent = creating ? "Sign in" : "Create an account"; });
+  document.querySelector("#auth-form").addEventListener("submit", async e => { e.preventDefault(); submit.disabled = true; try { const email = document.querySelector("#email").value.trim(), password = document.querySelector("#password").value; if (creating) await createUserWithEmailAndPassword(auth,email,password); else await signInWithEmailAndPassword(auth,email,password); } catch(err) { toast(authError(err),"error"); submit.disabled = false; } });
 }
-
-function authError(error) {
-  const code = error?.code || "";
-  const messages = {
-    "auth/email-already-in-use": "That email already has an account. Try signing in.",
-    "auth/invalid-email": "Please enter a valid email address.",
-    "auth/weak-password": "Use a stronger password with at least 6 characters.",
-    "auth/invalid-credential": "Email or password is incorrect.",
-    "auth/too-many-requests": "Too many attempts. Please try again later.",
-    "permission-denied": "Permission denied. Check your published Firestore rules."
-  };
-  return messages[code] || error?.message || "Something went wrong.";
-}
-
-async function loadCommissions() {
-  const snap = await getDocs(query(collection(db, "commissions"), where("ownerUid", "==", currentUser.uid)));
-  const docs = snap.docs;
-
-  // Existing records stay visible in the share-all portfolio, matching the original behavior.
-  await Promise.all(
-    docs
-      .filter(item => item.data().isPublic !== true)
-      .map(item => updateDoc(item.ref, { isPublic: true }))
-  );
-
-  allCommissions = docs
-    .map(item => ({ id: item.id, ...item.data(), isPublic: true }))
-    .sort((a, b) => timestamp(b) - timestamp(a));
-}
-
+function authError(err) { const code = err?.code || ""; const messages = { "auth/email-already-in-use":"That email already has an account. Try signing in.", "auth/invalid-email":"Please enter a valid email address.", "auth/weak-password":"Use a stronger password with at least 6 characters.", "auth/invalid-credential":"Email or password is incorrect.", "auth/too-many-requests":"Too many attempts. Please try again later.", "permission-denied":"Permission denied. Check your published Firestore rules." }; return messages[code] || err.message || "Something went wrong."; }
+async function loadCommissions() { const q = query(collection(db,"commissions"),where("ownerUid","==",currentUser.uid)); const snap = await getDocs(q); allCommissions = snap.docs.map(d => ({ id:d.id, ...d.data() })).sort((a,b) => (b.updatedAt?.toMillis?.()||0) - (a.updatedAt?.toMillis?.()||0)); }
+function totals(items = allCommissions) { return { toCollect:items.filter(x=>!isPaid(x)).reduce((s,x)=>s+getAmount(x),0), collected:items.filter(isPaid).reduce((s,x)=>s+getAmount(x),0), finished:items.filter(isDone).length, active:items.filter(x=>!isDone(x)).length }; }
 function regionCard(region) {
-  const items = allCommissions.filter(item => item.region === region.slug);
-  const finished = items.filter(isDone).length;
-  const active = items.length - finished;
-  return `
-    <button class="region-card" data-region="${region.slug}">
-      <span class="region-index">${String(REGIONS.indexOf(region) + 1).padStart(2, "0")} · ${region.symbol}</span>
-      <span class="region-name">${esc(region.name)}</span>
-      <span class="region-count">${active} active · ${finished} finished</span>
-      ${region.subs.length
-        ? `<span class="subregion-list">${region.subs.map(sub => `<span>${esc(sub)}</span>`).join("")}</span>`
-        : `<span class="subregion-list muted-sub">Explore the region</span>`}
-      <span class="region-arrow">↗</span>
-    </button>
-  `;
+  const items = allCommissions.filter(x => x.region === region.slug); const finished = items.filter(isDone).length; const pending = items.filter(x => !isDone(x)).length;
+  return `<button class="region-card" data-region="${region.slug}"><span class="region-index">${String(REGIONS.indexOf(region)+1).padStart(2,"0")}</span><span class="region-name">${esc(region.name)}</span><span class="region-count">${pending} active · ${finished} finished</span>${region.subs.length ? `<span class="subregion-list">${region.subs.map(s=>`<span>${esc(s)}</span>`).join("")}</span>` : `<span class="subregion-list muted-sub">Explore the region</span>`}<span class="region-arrow">↗</span></button>`;
 }
-
-function recentHistory(items) {
-  if (!items.length) return `<p class="side-empty">Finished commissions will appear here when you mark work as done.</p>`;
-  return `<div class="recent-list">${items.slice(0, 4).map(item => `
-    <div class="recent-item">
-      <span class="recent-dot">✓</span>
-      <div class="recent-info"><strong>${esc(item.title || "Untitled commission")}</strong><small>${esc(regionBySlug(item.region)?.name || "Older record")} · ${fmtDate(item.updatedAt)}</small></div>
-      <span class="recent-amount">${money(getAmount(item))}</span>
-    </div>
-  `).join("")}</div>`;
-}
-
 async function dashboard() {
-  setHeader();
-  appRoot.innerHTML = `<div class="loading-state"><div class="loader"></div><p>Loading your commissions...</p></div>`;
-
-  try {
-    await loadCommissions();
-    const totalsNow = totals();
-    const finished = allCommissions.filter(isDone).sort((a, b) => timestamp(b) - timestamp(a));
-    const paidPercent = totalsNow.total > 0 ? Math.round((totalsNow.collected / totalsNow.total) * 100) : 0;
-
-    appRoot.innerHTML = `
-      <section class="dashboard-page">
-        <div class="page-heading">
-          <div>
-            <div class="eyebrow">OVERVIEW</div>
-            <h1>Admin Dashboard</h1>
-            <p class="muted">A focused view of your commissions, regions, and payments.</p>
-          </div>
-          <div class="dashboard-actions">
-            <button class="btn btn-secondary" id="share-all">↗ Share portfolio</button>
-            <button class="btn btn-primary" id="new-commission">＋ New commission</button>
-          </div>
-        </div>
-
-        <section class="dashboard-overview">
-          <button class="overview-card balance-card" id="to-collect-card">
-            <span class="overview-icon">₱</span><span class="overview-label">TO COLLECT</span>
-            <strong>${money(totalsNow.toCollect)}</strong><small>${totalsNow.active} active commission${totalsNow.active === 1 ? "" : "s"}</small>
-          </button>
-          <button class="overview-card collected-card" id="collected-card">
-            <span class="overview-icon">✓</span><span class="overview-label">COLLECTED</span>
-            <strong>${money(totalsNow.collected)}</strong><small>${paidPercent}% of recorded commission value</small>
-          </button>
-          <button class="overview-card finished-card" id="finished-card">
-            <span class="overview-icon">✦</span><span class="overview-label">FINISHED HISTORY</span>
-            <strong>${totalsNow.finished}</strong><small>Completed commission${totalsNow.finished === 1 ? "" : "s"} in your records</small>
-          </button>
-        </section>
-
-        <div class="dashboard-layout">
-          <section>
-            <div class="section-heading"><div><div class="eyebrow">YOUR WORLD</div><h2>Explore regions</h2><p class="muted">Choose a region to see its active and completed work.</p></div></div>
-            <div class="region-grid">${REGIONS.map(regionCard).join("")}</div>
-          </section>
-
-          <aside class="dashboard-side-column">
-            <section class="side-panel">
-              <div class="side-panel-heading"><div><div class="eyebrow">RECENT</div><h3>Finished history</h3></div><button class="side-link text-button" id="recent-view-all">View all</button></div>
-              ${recentHistory(finished)}
-            </section>
-            <section class="side-panel balance-panel">
-              <div class="balance-label">CLIENT BALANCE</div>
-              <div class="balance-amount">${money(totalsNow.toCollect)}</div>
-              <p class="balance-copy">Outstanding across all shared commissions.</p>
-              <div class="balance-progress"><span style="width:${Math.min(100, paidPercent)}%"></span></div>
-              <div class="balance-meta"><span>Paid ${money(totalsNow.collected)}</span><span>${paidPercent}% collected</span></div>
-              <button class="btn btn-secondary" id="share-all-side">Copy client link ↗</button>
-            </section>
-          </aside>
-        </div>
-      </section>
-    `;
-
-    document.querySelector("#new-commission").addEventListener("click", newCommissionForm);
-    document.querySelector("#share-all").addEventListener("click", copyShare);
-    document.querySelector("#share-all-side").addEventListener("click", copyShare);
-    document.querySelector("#to-collect-card").addEventListener("click", () => navigate({ view: "collect" }));
-    document.querySelector("#collected-card").addEventListener("click", () => navigate({ view: "collect" }));
-    document.querySelector("#finished-card").addEventListener("click", () => navigate({ view: "finished" }));
-    document.querySelector("#recent-view-all").addEventListener("click", () => navigate({ view: "finished" }));
-    document.querySelectorAll("[data-region]").forEach(button => button.addEventListener("click", () => navigate({ region: button.dataset.region })));
-  } catch (error) {
-    appRoot.innerHTML = `<div class="empty-state"><h3>Could not load commissions</h3><p>${esc(authError(error))}</p></div>`;
-  }
+  setHeader(); appRoot.innerHTML = `<div class="loading-state"><div class="loader"></div><p>Loading your commissions...</p></div>`;
+  try { await loadCommissions(); const t=totals();
+    appRoot.innerHTML = `<section class="page-heading"><div><div class="eyebrow">ADMIN DASHBOARD</div><h1>Your commissions</h1><p class="muted">Explore regions and keep your work and payments organized.</p></div><button class="btn btn-primary" id="new-commission">＋ New commission</button></section>
+      <section class="dashboard-overview"><button class="overview-card" id="finished-history"><span class="overview-label">FINISHED HISTORY</span><strong>${t.finished}</strong><small>Completed commissions · View history →</small></button><button class="overview-card balance-card" id="to-collect"><span class="overview-label">TO COLLECT</span><strong>${money(t.toCollect)}</strong><small>Outstanding client payments · View & share →</small></button><div class="overview-card collected-card"><span class="overview-label">COLLECTED</span><strong>${money(t.collected)}</strong><small>Payments received</small></div></section>
+      <div class="region-heading"><div><div class="eyebrow">EXPLORE TEYVAT</div><h2>Commission regions</h2><p class="muted">Choose a region to view its commissions.</p></div></div><section class="region-grid">${REGIONS.map(regionCard).join("")}</section>
+      ${allCommissions.some(x=>!x.region) ? `<section class="legacy-note"><strong>Older records preserved</strong><p>Some commissions created before the region update do not have a region assigned. They are kept safely and shown below.</p><div class="legacy-list">${allCommissions.filter(x=>!x.region).map(x=>`<button class="legacy-item" data-id="${x.id}">${esc(x.title||"Older commission")} · ${money(getAmount(x))}</button>`).join("")}</div></section>` : ""}`;
+    document.querySelector("#new-commission").addEventListener("click",newCommissionForm); document.querySelector("#finished-history").addEventListener("click",()=>navigate({view:"finished"})); document.querySelector("#to-collect").addEventListener("click",()=>navigate({view:"collect"})); document.querySelector("#to-collect").addEventListener("click",()=>navigate({view:"collect"}));
+    document.querySelectorAll(".region-card").forEach(b=>b.addEventListener("click",()=>navigate({region:b.dataset.region}))); document.querySelectorAll(".legacy-item").forEach(b=>b.addEventListener("click",()=>openAdminCommission(b.dataset.id)));
+  } catch(err) { appRoot.innerHTML=`<div class="empty-state"><h3>Couldn't load commissions</h3><p>${esc(authError(err))}</p></div>`; }
 }
-
 function newCommissionForm() {
-  setHeader();
-  const params = new URLSearchParams(location.search);
-  let selectedRegion = params.get("region") || "";
-
-  appRoot.innerHTML = `
-    <section class="region-page">
-      <button class="back-button" id="cancel-commission">← Back</button>
-      <div class="page-heading"><div><div class="eyebrow">NEW WORK</div><h1>New commission</h1><p class="muted">Add a commission to your workspace.</p></div></div>
-      <form id="commission-form" class="commission-form">
-        <div class="form-section"><label class="form-label">Select region</label><div class="region-picker-grid">
-          ${REGIONS.map(region => `<button type="button" class="region-choice ${selectedRegion === region.slug ? "selected" : ""}" data-region-choice="${region.slug}">${esc(region.name)}</button>`).join("")}
-        </div><input type="hidden" id="commission-region" value="${esc(selectedRegion)}" required></div>
-        <div class="form-section" id="subregion-section"><label class="form-label" for="commission-subregion">Subregion / Special Area</label><select id="commission-subregion"><option value="">Main region / No specific area</option></select></div>
-        <div class="form-section"><label class="form-label" for="commission-title">Commission title</label><input id="commission-title" type="text" placeholder="Enter commission title" maxlength="100" required></div>
-        <div class="form-section"><label class="form-label" for="commission-amount">Commission amount (PHP)</label><input id="commission-amount" type="number" placeholder="0.00" min="0.01" step="0.01" required></div>
-        <div class="form-actions"><button type="button" class="btn btn-secondary" id="cancel-form">Cancel</button><button type="submit" class="btn btn-primary" id="save-commission">Save commission</button></div>
-      </form>
-    </section>
-  `;
-
-  const regionInput = document.querySelector("#commission-region");
-  const subregionSelect = document.querySelector("#commission-subregion");
-  const subregionSection = document.querySelector("#subregion-section");
-
-  function updateSubregions() {
-    const region = regionBySlug(selectedRegion);
-    subregionSelect.innerHTML = `<option value="">Main region / No specific area</option>${(region?.subs || []).map(sub => `<option value="${esc(sub)}">${esc(sub)}</option>`).join("")}`;
-    subregionSection.hidden = !region?.subs.length;
-  }
-
-  function returnBack() { navigate(params.get("region") ? { region: params.get("region") } : {}); }
-
-  document.querySelectorAll("[data-region-choice]").forEach(button => button.addEventListener("click", () => {
-    selectedRegion = button.dataset.regionChoice;
-    regionInput.value = selectedRegion;
-    document.querySelectorAll("[data-region-choice]").forEach(item => item.classList.toggle("selected", item.dataset.regionChoice === selectedRegion));
-    updateSubregions();
-  }));
-  document.querySelector("#cancel-commission").addEventListener("click", returnBack);
-  document.querySelector("#cancel-form").addEventListener("click", returnBack);
-  updateSubregions();
-
-  document.querySelector("#commission-form").addEventListener("submit", async event => {
-    event.preventDefault();
-    const title = document.querySelector("#commission-title").value.trim();
-    const amount = Number(document.querySelector("#commission-amount").value);
-    const subregion = subregionSelect.value;
-    if (!selectedRegion) return toast("Please select a region.", "error");
-    if (!title || !Number.isFinite(amount) || amount <= 0) return toast("Please enter a valid title and amount.", "error");
-
-    const saveButton = document.querySelector("#save-commission");
-    saveButton.disabled = true;
-    saveButton.textContent = "Saving...";
-    try {
-      await addDoc(collection(db, "commissions"), {
-        ownerUid: currentUser.uid,
-        region: selectedRegion,
-        subregion,
-        title,
-        amount,
-        done: false,
-        paid: false,
-        isPublic: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
-      toast("Commission added successfully!");
-      navigate(params.get("region") ? { region: selectedRegion } : {});
-    } catch (error) {
-      toast(authError(error), "error");
-      saveButton.disabled = false;
-      saveButton.textContent = "Save commission";
-    }
-  });
+  appRoot.innerHTML = `<section class="narrow-page"><button class="back-button" id="back-dashboard">← Back to dashboard</button><div class="eyebrow">NEW COMMISSION</div><h1>Add a commission</h1><p class="muted">Choose a region, classify the work, and enter its title and amount.</p><form class="form-card" id="new-form"><fieldset class="region-picker-field compact-region-field"><legend>Select region</legend><div class="region-picker-grid">${REGIONS.map(r=>`<label class="region-pick"><input type="radio" name="commission-region" value="${r.slug}" required><span>${esc(r.name)}</span></label>`).join("")}</div></fieldset><div class="commission-title-row"><label class="commission-type-field">Type<select id="commission-type" required><option value="WORLD QUEST">WORLD QUEST</option><option value="EXPLORATION">EXPLORATION</option><option value="OTHERS">OTHERS</option></select></label><label class="commission-name-field">Commission title<input id="commission-title" required maxlength="100" placeholder="Enter commission title"></label></div><label>How much? (₱)<input id="commission-amount" type="number" min="0" step="0.01" value="0" required></label><button class="btn btn-primary full">＋ Add commission</button></form></section>`;
+  document.querySelector("#back-dashboard").addEventListener("click",dashboard);
+  document.querySelector("#new-form").addEventListener("submit",async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{const region=document.querySelector("input[name=commission-region]:checked")?.value;if(!region){toast("Please choose a region.","error");button.disabled=false;return;}const title=document.querySelector("#commission-title").value.trim();if(!title){toast("Please enter a commission title.","error");button.disabled=false;return;}const ref=await addDoc(collection(db,"commissions"),{ownerUid:currentUser.uid,region,commissionType:document.querySelector("#commission-type").value,title,amount:Number(document.querySelector("#commission-amount").value),done:false,paid:false,isPublic:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});toast("Commission added!");navigate({region});}catch(err){toast(authError(err),"error");button.disabled=false;}});
 }
-
-function commissionCard(item, index, client = false, allowRemove = false) {
-  const done = isDone(item);
-  const paid = isPaid(item);
-  const region = regionBySlug(item.region);
-  return `
-    <article class="task-commission ${done ? "is-finished" : ""}">
-      <div class="task-card-top"><span class="task-number">${String(index + 1).padStart(2, "0")}</span><span class="task-region">${esc(region?.name || "Older record")}</span></div>
-      <h3>${esc(item.title || "Untitled commission")}</h3>
-      <strong class="task-amount">${money(getAmount(item))}</strong>
-      <div class="task-status-row"><span class="status-pill ${done ? "completed" : "pending"}">${done ? "Finished" : "In progress"}</span><span class="status-pill ${paid ? "completed" : "pending"}">${paid ? "Paid" : "Unpaid"}</span></div>
-      ${client ? "" : `<div class="task-controls"><label class="toggle-check"><input type="checkbox" class="done-check" data-id="${item.id}" ${done ? "checked" : ""}><span class="fake-check"></span><span>Done</span></label><label class="toggle-check"><input type="checkbox" class="paid-check" data-id="${item.id}" ${paid ? "checked" : ""}><span class="fake-check"></span><span>Paid</span></label>${allowRemove ? `<button class="remove-finished" data-remove="${item.id}">Remove</button>` : ""}</div>`}
-    </article>
-  `;
+function commissionCard(item, index, client=false, allowRemove=false) {
+  const done=isDone(item), paid=isPaid(item), amount=getAmount(item), region=regionBySlug(item.region);
+  return `<article class="task-commission ${done?"is-finished":""}"><div class="task-card-top"><span class="task-number">${String(index+1).padStart(2,"0")}</span><span class="task-region">${esc(region?.name||"Older record")}</span></div>${item.commissionType?`<span class="commission-type-tag">${esc(item.commissionType)}</span>`:""}<h3>${esc(item.title||"Untitled commission")}</h3><strong class="task-amount">${money(amount)}</strong><div class="task-status-row"><span class="status-pill ${done?"completed":"pending"}">${done?"Finished":"In progress"}</span><span class="status-pill ${paid?"completed":"pending"}">${paid?"Paid":"Unpaid"}</span></div>${client?"":`<div class="task-controls"><label class="toggle-check"><input type="checkbox" class="done-check" data-id="${item.id}" ${done?"checked":""}><span class="fake-check"></span><span>Done</span></label><label class="toggle-check"><input type="checkbox" class="paid-check" data-id="${item.id}" ${paid?"checked":""}><span class="fake-check"></span><span>Paid</span></label>${allowRemove?`<button class="remove-finished" data-remove="${item.id}">Remove</button>`:""}</div>`}</article>`;
 }
-
 async function regionPage(slug) {
-  const region = regionBySlug(slug);
-  if (!region) return navigate({});
-  setHeader();
-  await loadCommissions();
-  const items = allCommissions.filter(item => item.region === slug);
-  const active = items.filter(item => !isDone(item));
-  const finished = items.filter(isDone);
-  const due = items.filter(item => !isPaid(item)).reduce((sum, item) => sum + getAmount(item), 0);
-  const collected = items.filter(isPaid).reduce((sum, item) => sum + getAmount(item), 0);
-
-  appRoot.innerHTML = `
-    <section class="region-page">
-      <button class="back-button" id="back-dashboard">← All regions</button>
-      <div class="page-heading"><div><div class="eyebrow">REGION COMMISSIONS</div><h1>${esc(region.name)}</h1><p class="muted">${region.subs.length ? region.subs.map(esc).join(" · ") : "All commissions assigned to this region."}</p></div><button class="btn btn-primary" id="new-commission">＋ New commission</button></div>
-      <div class="region-totals"><div><small>ACTIVE</small><strong>${active.length}</strong></div><div><small>TO COLLECT</small><strong>${money(due)}</strong></div><div><small>COLLECTED</small><strong>${money(collected)}</strong></div></div>
-      <div class="section-heading"><div><div class="eyebrow">CURRENT WORK</div><h2>Commissions <span class="count">${active.length}</span></h2></div></div>
-      <div class="commission-grid">${active.length ? active.map((item, index) => commissionCard(item, index)).join("") : `<div class="empty-state"><div class="empty-icon">✦</div><h3>No active commissions here</h3><p>Add a commission for ${esc(region.name)} to see it here.</p></div>`}</div>
-      <div class="section-heading" style="margin-top:38px"><div><div class="eyebrow">COMPLETED WORK</div><h2>Finished History <span class="count">${finished.length}</span></h2></div></div>
-      <div class="commission-grid">${finished.length ? finished.map((item, index) => commissionCard(item, index)).join("") : `<div class="empty-state compact"><p>Finished commissions will appear here when you tick Done.</p></div>`}</div>
-    </section>
-  `;
-  document.querySelector("#back-dashboard").addEventListener("click", () => navigate({}));
-  document.querySelector("#new-commission").addEventListener("click", newCommissionForm);
-  wireCommissionControls();
+  const region=regionBySlug(slug); if(!region){navigate({});return;} setHeader(); await loadCommissions(); const items=allCommissions.filter(x=>x.region===slug), active=items.filter(x=>!isDone(x)), finished=items.filter(isDone); const due=items.filter(x=>!isPaid(x)).reduce((s,x)=>s+getAmount(x),0), collected=items.filter(isPaid).reduce((s,x)=>s+getAmount(x),0);
+  appRoot.innerHTML=`<section class="region-page"><button class="back-button" id="back-dashboard">← All regions</button><div class="page-heading"><div><div class="eyebrow">REGION COMMISSIONS</div><h1>${esc(region.name)}</h1><p class="muted">${region.subs.length?region.subs.map(esc).join(" · "):"All commissions assigned to this region."}</p></div><button class="btn btn-primary" id="new-commission">＋ New commission</button></div><div class="region-totals"><div><small>ACTIVE</small><strong>${active.length}</strong></div><div><small>TO COLLECT</small><strong>${money(due)}</strong></div><div><small>COLLECTED</small><strong>${money(collected)}</strong></div></div><div class="section-heading"><div><div class="eyebrow">CURRENT WORK</div><h2>Commissions <span class="count">${active.length}</span></h2></div></div><div class="commission-grid">${active.length?active.map((x,i)=>commissionCard(x,i)).join(""):`<div class="empty-state"><div class="empty-icon">✦</div><h3>No active commissions here</h3><p>Add a commission for ${esc(region.name)} to see it here.</p></div>`}</div><div class="section-heading"><div><div class="eyebrow">COMPLETED WORK</div><h2>Finished History <span class="count">${finished.length}</span></h2></div></div><div class="commission-grid">${finished.length?finished.map((x,i)=>commissionCard(x,i)).join(""):`<div class="empty-state compact"><p>Finished commissions will appear here when you tick Done.</p></div>`}</div></section>`;
+  document.querySelector("#back-dashboard").addEventListener("click",()=>navigate({}));document.querySelector("#new-commission").addEventListener("click",newCommissionForm);wireCommissionControls();
 }
-
-async function toCollectPage() {
-  setHeader();
-  await loadCommissions();
-  const items = allCommissions.filter(item => !isPaid(item));
-  const due = items.reduce((sum, item) => sum + getAmount(item), 0);
-
-  appRoot.innerHTML = `
-    <section class="region-page">
-      <button class="back-button" id="back-dashboard">← Dashboard</button>
-      <div class="eyebrow">OUTSTANDING PAYMENTS</div><h1>To Collect</h1><p class="muted">View unpaid commissions and share your complete commission report with clients.</p>
-      <div class="region-totals"><div><small>COMMISSIONS</small><strong>${items.length}</strong></div><div><small>TOTAL TO COLLECT</small><strong>${money(due)}</strong></div><div><small>COLLECTED</small><strong>${money(totals().collected)}</strong></div></div>
-      <div class="task-controls"><button class="share-mini" id="share-all">Share all commissions ↗</button></div>
-      <div class="commission-grid">${items.length ? items.map((item, index) => commissionCard(item, index)).join("") : `<div class="empty-state"><h3>Nothing to collect</h3><p>All commissions are marked as paid.</p></div>`}</div>
-    </section>
-  `;
-  document.querySelector("#back-dashboard").addEventListener("click", () => navigate({}));
-  document.querySelector("#share-all").addEventListener("click", copyShare);
-  wireCommissionControls();
-}
-
-async function finishedHistoryPage() {
-  setHeader();
-  await loadCommissions();
-  const items = allCommissions.filter(isDone);
-  const totalsNow = totals();
-
-  appRoot.innerHTML = `
-    <section class="region-page">
-      <button class="back-button" id="back-dashboard">← Dashboard</button>
-      <div class="eyebrow">COMPLETED WORK</div><h1>Finished History</h1><p class="muted">Your completed commission records.</p>
-      <div class="region-totals"><div><small>FINISHED</small><strong>${items.length}</strong></div><div><small>TO COLLECT</small><strong>${money(totalsNow.toCollect)}</strong></div><div><small>COLLECTED</small><strong>${money(totalsNow.collected)}</strong></div></div>
-      <div class="history-grid">${items.length ? items.map((item, index) => commissionCard(item, index, false, true)).join("") : `<div class="empty-state"><h3>No finished commissions yet</h3><p>Completed commissions will appear here.</p></div>`}</div>
-    </section>
-  `;
-  document.querySelector("#back-dashboard").addEventListener("click", () => navigate({}));
-  wireCommissionControls();
-  document.querySelectorAll("[data-remove]").forEach(button => button.addEventListener("click", () => removeFinished(button.dataset.remove)));
-}
-
-async function removeFinished(id) {
-  if (!confirm("Remove this commission from Finished History? This permanently deletes this commission record.")) return;
-  try {
-    await deleteDoc(doc(db, "commissions", id));
-    toast("Finished commission removed.");
-    await finishedHistoryPage();
-  } catch (error) {
-    toast(authError(error), "error");
-  }
-}
-
-async function copyShare() {
-  if (!currentUser) return toast("Please sign in first.", "error");
-  const link = shareUrl();
-  try {
-    await navigator.clipboard.writeText(link);
-    toast("Client portfolio link copied!");
-  } catch {
-    window.prompt("Copy your commission portfolio link:", link);
-  }
-}
-
-function wireCommissionControls() {
-  document.querySelectorAll(".done-check").forEach(element => element.addEventListener("change", () => setCommissionFlag(element.dataset.id, "done", element.checked)));
-  document.querySelectorAll(".paid-check").forEach(element => element.addEventListener("change", () => setCommissionFlag(element.dataset.id, "paid", element.checked)));
-}
-
-async function setCommissionFlag(id, field, value) {
-  try {
-    await updateDoc(doc(db, "commissions", id), { [field]: value, updatedAt: serverTimestamp() });
-    toast(field === "done" ? (value ? "Moved to Finished History." : "Moved back to active commissions.") : (value ? "Marked as paid." : "Marked as unpaid."));
-    const params = new URLSearchParams(location.search);
-    if (params.get("view") === "finished") await finishedHistoryPage();
-    else if (params.get("view") === "collect") await toCollectPage();
-    else if (params.get("region")) await regionPage(params.get("region"));
-    else await dashboard();
-  } catch (error) {
-    toast(authError(error), "error");
-  }
-}
-
-async function getCommission(id) {
-  const snap = await getDoc(doc(db, "commissions", id));
-  if (!snap.exists()) throw new Error("This client link is invalid or the commission no longer exists.");
-  return { id: snap.id, ...snap.data() };
-}
-
-async function clientView(id) {
-  currentUser = null;
-  setHeader();
-  appRoot.innerHTML = `<div class="loading-state"><div class="loader"></div><p>Loading read-only commission...</p></div>`;
-  try {
-    const item = await getCommission(id);
-    if (!item.isPublic) throw new Error("This client link has been disabled by the account owner.");
-    const region = regionBySlug(item.region);
-    appRoot.innerHTML = `
-      <section class="client-page">
-        <div class="client-label"><span class="live-dot"></span> CLIENT COMMISSION VIEW <span class="report-date">UPDATED ${fmtDate(item.updatedAt).toUpperCase()}</span></div>
-        <div class="client-title"><div class="eyebrow">COMMPULSE · READ ONLY</div><h1>${esc(item.title || "Untitled commission")}</h1><p class="muted">${esc(region?.name || "Commission")} · ${money(getAmount(item))}</p></div>
-        <div class="client-stats"><div><small>REGION</small><strong>${esc(region?.name || "—")}</strong></div><div><small>WORK STATUS</small><strong class="${isDone(item) ? "green-text" : ""}">${isDone(item) ? "Finished" : "In progress"}</strong></div><div><small>PAYMENT STATUS</small><strong class="${isPaid(item) ? "green-text" : ""}">${isPaid(item) ? "Paid" : "Unpaid"}</strong></div></div>
-        <div class="client-progress-card"><div class="eyebrow">COMMISSION SUMMARY</div><h2>${isDone(item) ? "Work completed" : "Work in progress"}</h2><p class="muted">${isPaid(item) ? "Payment has been received." : "Payment is still outstanding."}</p><div class="client-detail-row"><span>Commission total</span><strong>${money(getAmount(item))}</strong></div><div class="client-detail-row"><span>Work completed</span><strong>${isDone(item) ? "Yes" : "Not yet"}</strong></div></div>
-        <div class="client-footer"><span>✦ commission.log</span><span>This page is view-only. Only the account owner can update commission details.</span></div>
-      </section>
-    `;
-  } catch (error) {
-    appRoot.innerHTML = `<section class="empty-state client-error"><div class="empty-icon">!</div><h2>Commission unavailable</h2><p>${esc(error.message)}</p><a class="text-button" href="${location.pathname}">Go to tracker</a></section>`;
-  }
-}
-
-async function clientPortfolioView(ownerUid) {
-  currentUser = null;
-  setHeader();
-  appRoot.innerHTML = `<div class="loading-state"><div class="loader"></div><p>Loading commission portfolio...</p></div>`;
-  try {
-    const snap = await getDocs(query(collection(db, "commissions"), where("ownerUid", "==", ownerUid), where("isPublic", "==", true)));
-    const items = snap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timestamp(b) - timestamp(a));
-    const outstanding = items.filter(item => !isPaid(item)).reduce((sum, item) => sum + getAmount(item), 0);
-    const collected = items.filter(isPaid).reduce((sum, item) => sum + getAmount(item), 0);
-    const finished = items.filter(isDone).length;
-
-    appRoot.innerHTML = `
-      <section class="client-page">
-        <div class="client-label"><span class="live-dot"></span> CLIENT PORTFOLIO VIEW <span class="report-date">LIVE REPORT</span></div>
-        <div class="client-title"><div class="eyebrow">COMMPULSE · COMMISSION REPORT</div><h1>Commission Portfolio</h1><p class="muted">All commissions, work progress, and payment records in one place.</p></div>
-        <div class="portfolio-highlight"><div class="eyebrow">OUTSTANDING BALANCE</div><strong>${money(outstanding)}</strong><p>Remaining amount to be paid</p></div>
-        <div class="client-stats portfolio-stats"><div><small>TOTAL COMMISSIONS</small><strong>${items.length}</strong></div><div><small>IN PROGRESS</small><strong>${items.length - finished}</strong></div><div><small>FINISHED</small><strong class="green-text">${finished}</strong></div><div><small>COLLECTED</small><strong>${money(collected)}</strong></div></div>
-        <div class="portfolio-section-heading"><div class="eyebrow">FULL WORK RECORD</div><h2>All Commissions</h2><p class="muted">Every commission is listed below, including finished and unpaid work.</p></div>
-        <div class="commission-grid">${items.length ? items.map((item, index) => commissionCard(item, index, true)).join("") : `<div class="empty-state"><h3>No commissions available</h3><p>There are currently no shared commission records.</p></div>`}</div>
-        <div class="client-footer"><span>✦ commission.log</span><span>Read-only portfolio. Only the account owner can update records.</span></div>
-      </section>
-    `;
-  } catch (error) {
-    appRoot.innerHTML = `<section class="empty-state client-error"><div class="empty-icon">!</div><h2>Portfolio unavailable</h2><p>${esc(authError(error))}</p></section>`;
-  }
-}
-
-async function route() {
-  syncNavigation();
-  const params = new URLSearchParams(location.search);
-  const id = params.get("id");
-  const share = params.get("share");
-  const region = params.get("region");
-  const view = params.get("view");
-
-  if (share) return clientPortfolioView(share);
-  if (id) return clientView(id);
-  if (!currentUser) return authScreen();
-  if (region) return regionPage(region);
-  if (view === "finished") return finishedHistoryPage();
-  if (view === "collect") return toCollectPage();
-  return dashboard();
-}
-
-function wireShell() {
-  document.querySelectorAll("[data-nav]").forEach(button => button.addEventListener("click", () => {
-    if (button.dataset.nav === "home") return navigate({});
-    if (button.dataset.nav === "collect") return navigate({ view: "collect" });
-    if (button.dataset.nav === "finished") return navigate({ view: "finished" });
-    toast(button.dataset.nav === "settings" ? "Settings will be available soon." : "CommPulse keeps your work calm and organized.");
-  }));
-
-  const menu = document.querySelector("#mobile-menu");
-  const scrim = document.querySelector("#sidebar-scrim");
-  const toggleMenu = open => {
-    document.body.classList.toggle("sidebar-open", open);
-    menu.setAttribute("aria-expanded", String(open));
-  };
-  menu.addEventListener("click", () => toggleMenu(!document.body.classList.contains("sidebar-open")));
-  scrim.addEventListener("click", () => toggleMenu(false));
-}
-
-wireShell();
-window.addEventListener("popstate", route);
-
-if (!configReady) {
-  configScreen();
-} else {
-  const firebaseApp = initializeApp(firebaseConfig);
-  auth = getAuth(firebaseApp);
-  db = getFirestore(firebaseApp);
-  const params = new URLSearchParams(location.search);
-
-  if (params.has("share")) clientPortfolioView(params.get("share"));
-  else if (params.has("id")) clientView(params.get("id"));
-  else onAuthStateChanged(auth, user => {
-    currentUser = user;
-    if (user) route();
-    else authScreen();
-  });
-}
+async function toCollectPage(){setHeader();await loadCommissions();const items=allCommissions.filter(x=>!isPaid(x));const due=items.reduce((sum,x)=>sum+getAmount(x),0);appRoot.innerHTML=`<section class="region-page"><button class="back-button" id="back-dashboard">← Dashboard</button><div class="eyebrow">OUTSTANDING PAYMENTS</div><h1>To Collect</h1><p class="muted">Share a read-only progress report with each client from here.</p><div class="region-totals"><div><small>COMMISSIONS</small><strong>${items.length}</strong></div><div><small>TOTAL TO COLLECT</small><strong>${money(due)}</strong></div><div><small>COLLECTED</small><strong>${money(totals().collected)}</strong></div></div><div class="commission-grid">${items.length?items.map((x,i)=>`<article class="task-commission"><div class="task-card-top"><span class="task-number">${String(i+1).padStart(2,"0")}</span><span class="task-region">${esc(regionBySlug(x.region)?.name||"Older record")}</span></div><h3>${esc(x.title||"Untitled commission")}</h3><strong class="task-amount">${money(getAmount(x))}</strong><div class="task-status-row"><span class="status-pill ${isDone(x)?"completed":"pending"}">${isDone(x)?"Finished":"In progress"}</span><span class="status-pill pending">Unpaid</span></div><div class="task-controls"><button class="share-mini" data-share="${x.id}">Share client view ↗</button></div></article>`).join(""):`<div class="empty-state"><h3>Nothing to collect</h3><p>All commissions are marked as paid.</p></div>`}</div></section>`;document.querySelector("#back-dashboard").addEventListener("click",()=>navigate({}));wireCommissionControls();}
+function finishedHistoryPage() { setHeader();const items=allCommissions.filter(isDone);const t=totals();appRoot.innerHTML=`<section class="region-page"><button class="back-button" id="back-dashboard">← Dashboard</button><div class="eyebrow">COMPLETED WORK</div><h1>Finished History</h1><p class="muted">Every commission you've marked as Done.</p><div class="region-totals"><div><small>FINISHED</small><strong>${items.length}</strong></div><div><small>TO COLLECT</small><strong>${money(t.toCollect)}</strong></div><div><small>COLLECTED</small><strong>${money(t.collected)}</strong></div></div><div class="commission-grid">${items.length?items.map((x,i)=>`${commissionCard(x,i)}<div class="history-remove-wrap"><button class="history-remove" data-remove="${x.id}">Remove from history</button></div>`).join(""):`<div class="empty-state"><h3>No finished commissions yet</h3><p>Tick Done on a commission to move it here.</p></div>`}</div></section>`;document.querySelector("#back-dashboard").addEventListener("click",()=>navigate({}));wireCommissionControls(); document.querySelectorAll("[data-remove]").forEach(b=>b.addEventListener("click",()=>removeFinished(b.dataset.remove))); }
+async function removeFinished(id){if(!confirm("Remove this commission from Finished History? This permanently deletes this commission record."))return;try{await deleteDoc(doc(db,"commissions",id));toast("Finished commission removed.");await loadCommissions();finishedHistoryPage();}catch(err){toast(authError(err),"error");}}
+function toCollectPage(){setHeader();const items=allCommissions.filter(x=>!isPaid(x));const due=items.reduce((s,x)=>s+getAmount(x),0);appRoot.innerHTML=`<section class="region-page"><button class="back-button" id="back-dashboard">← Dashboard</button><div class="eyebrow">PAYMENT OVERVIEW</div><h1>To Collect</h1><p class="muted">Share each read-only progress page with your client. They can see the commission amount, region, and completion/payment status.</p><div class="region-totals"><div><small>OUTSTANDING</small><strong>${money(due)}</strong></div><div><small>UNPAID COMMISSIONS</small><strong>${items.length}</strong></div></div><div class="commission-grid">${items.length?items.map((x,i)=>`<article class="task-commission"><div class="task-card-top"><span class="task-number">${String(i+1).padStart(2,"0")}</span><span class="task-region">${esc(regionBySlug(x.region)?.name||"Older record")}</span></div><h3>${esc(x.title||"Untitled commission")}</h3><strong class="task-amount">${money(getAmount(x))}</strong><div class="task-status-row"><span class="status-pill ${isDone(x)?"completed":"pending"}">${isDone(x)?"Finished":"In progress"}</span><span class="status-pill pending">Unpaid</span></div><div class="task-controls"><button class="btn btn-secondary full" data-share="${x.id}">Share client view ↗</button></div></article>`).join(""):`<div class="empty-state"><h3>Nothing to collect</h3><p>All commissions are marked as paid.</p></div>`}</div></section>`;document.querySelector("#back-dashboard").addEventListener("click",()=>navigate({}));document.querySelectorAll("[data-share]").forEach(b=>b.addEventListener("click",()=>copyShare(b.dataset.share)));}
+async function copyShare(id){try{await navigator.clipboard.writeText(shareUrl(id));toast("Read-only client link copied!");}catch{toast(shareUrl(id),"error");}}
+function wireCommissionControls(){document.querySelectorAll("[data-remove]").forEach(el=>el.addEventListener("click",()=>removeFinishedCommission(el.dataset.remove)));document.querySelectorAll(".done-check").forEach(el=>el.addEventListener("change",()=>setCommissionFlag(el.dataset.id,"done",el.checked)));document.querySelectorAll(".paid-check").forEach(el=>el.addEventListener("change",()=>setCommissionFlag(el.dataset.id,"paid",el.checked)));document.querySelectorAll("[data-share]").forEach(el=>el.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(shareUrl(el.dataset.share));toast("Read-only client link copied!");}catch{toast(shareUrl(el.dataset.share),"error");}}));}
+async function removeFinishedCommission(id){const item=allCommissions.find(x=>x.id===id);if(!item||!isDone(item))return toast("Only finished commissions can be removed here.","error");if(!confirm(`Remove finished commission “${item.title||"Untitled"}”? This permanently deletes this record.`))return;try{await deleteDoc(doc(db,"commissions",id));toast("Finished commission removed.");await loadCommissions();const params=new URLSearchParams(location.search);if(params.get("region"))await regionPage(params.get("region"));else finishedHistoryPage();}catch(err){toast(authError(err),"error");}}
+async function setCommissionFlag(id,field,value){try{await updateDoc(doc(db,"commissions",id),{[field]:value,updatedAt:serverTimestamp()});toast(field==="done"?(value?"Moved to Finished History.":"Moved back to active commissions."):(value?"Marked as paid.":"Marked as unpaid."));const params=new URLSearchParams(location.search);if(params.get("view")==="finished"){await loadCommissions();finishedHistoryPage();}else if(params.get("region")){await regionPage(params.get("region"));}else dashboard();}catch(err){toast(authError(err),"error");}}
+async function getCommission(id){const snap=await getDoc(doc(db,"commissions",id));if(!snap.exists())throw new Error("This client link is invalid or the commission no longer exists.");return{id:snap.id,...snap.data()};}
+async function openAdminCommission(id){try{activeCommission=await getCommission(id);if(activeCommission.ownerUid!==currentUser.uid)throw new Error("You don't have permission to manage this commission.");renderAdminCommission();}catch(err){toast(authError(err),"error");dashboard();}}
+function renderAdminCommission(){const d=activeCommission;appRoot.innerHTML=`<section class="detail-page"><button class="back-button" id="back-region">← Back to region</button><div class="eyebrow">COMMISSION DETAILS</div><h1>${esc(d.title||"Untitled commission")}</h1><p class="muted">${esc(regionBySlug(d.region)?.name||"Older record")} · ${money(getAmount(d))}</p><div class="summary-grid three"><div class="summary-card"><small>WORK STATUS</small><strong>${isDone(d)?"Finished":"In progress"}</strong></div><div class="summary-card"><small>PAYMENT STATUS</small><strong>${isPaid(d)?"Paid":"Unpaid"}</strong></div><div class="summary-card"><small>AMOUNT</small><strong>${money(getAmount(d))}</strong></div></div><div class="share-panel"><div><div class="eyebrow">CLIENT VIEW LINK</div><p>Clients can view this commission but cannot edit it.</p><span class="share-url">${esc(shareUrl(d.id))}</span></div><button class="btn btn-primary" id="copy-link">Copy link</button></div><div class="settings-panel"><div><strong>Commission controls</strong><p class="muted">Done and Paid are separate. Mark each when appropriate.</p></div><div class="detail-toggles"><label class="toggle-check"><input type="checkbox" id="detail-done" ${isDone(d)?"checked":""}><span class="fake-check"></span><span>Done</span></label><label class="toggle-check"><input type="checkbox" id="detail-paid" ${isPaid(d)?"checked":""}><span class="fake-check"></span><span>Paid</span></label></div></div><div class="danger-zone"><button class="text-button danger" id="delete-commission">Delete this commission</button></div></section>`;
+ document.querySelector("#back-region").addEventListener("click",()=>d.region?navigate({region:d.region}):navigate({}));document.querySelector("#copy-link").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(shareUrl(d.id));toast("Read-only client link copied!");}catch{toast("Copy the link shown on screen.","error");}});document.querySelector("#detail-done").addEventListener("change",e=>setDetailFlag("done",e.target.checked));document.querySelector("#detail-paid").addEventListener("change",e=>setDetailFlag("paid",e.target.checked));document.querySelector("#delete-commission").addEventListener("click",deleteCommission);}
+async function setDetailFlag(field,value){try{await updateDoc(doc(db,"commissions",activeCommission.id),{[field]:value,updatedAt:serverTimestamp()});activeCommission[field]=value;toast(field==="done"?(value?"Marked as done.":"Moved back to active."):(value?"Marked as paid.":"Marked as unpaid."));renderAdminCommission();}catch(err){toast(authError(err),"error");}}
+async function deleteCommission(){if(!confirm("Permanently delete this commission?"))return;try{await deleteDoc(doc(db,"commissions",activeCommission.id));toast("Commission deleted.");navigate({});}catch(err){toast(authError(err),"error");}}
+async function clientView(id){currentUser=null;setHeader();appRoot.innerHTML=`<div class="loading-state"><div class="loader"></div><p>Loading read-only commission...</p></div>`;try{const d=await getCommission(id);if(!d.isPublic)throw new Error("This client link has been disabled by the account owner.");const region=regionBySlug(d.region);appRoot.innerHTML=`<section class="client-page"><div class="client-label"><span class="live-dot"></span> CLIENT COMMISSION VIEW <span class="report-date">UPDATED ${fmtDate(d.updatedAt).toUpperCase()}</span></div><div class="client-title"><div class="eyebrow">COMMPULSE · READ ONLY</div><h1>${esc(d.title||"Untitled commission")}</h1><p class="muted">${esc(region?.name||"Commission")} · ${money(getAmount(d))}</p></div><div class="client-stats"><div><small>REGION</small><strong>${esc(region?.name||"—")}</strong></div><div><small>WORK STATUS</small><strong class="${isDone(d)?"green-text":""}">${isDone(d)?"Finished":"In progress"}</strong></div><div><small>PAYMENT STATUS</small><strong class="${isPaid(d)?"green-text":""}">${isPaid(d)?"Paid":"Unpaid"}</strong></div></div><div class="client-progress-card"><div class="eyebrow">COMMISSION SUMMARY</div><h2>${isDone(d)?"Work completed":"Work in progress"}</h2><p class="muted">${isPaid(d)?"Payment has been received.":"Payment is still outstanding."}</p><div class="client-detail-row"><span>Commission total</span><strong>${money(getAmount(d))}</strong></div><div class="client-detail-row"><span>Work completed</span><strong>${isDone(d)?"Yes":"Not yet"}</strong></div></div><div class="client-footer"><span>✦ commission.log</span><span>This page is view-only. Only the account owner can update commission details.</span></div></section>`;}catch(err){appRoot.innerHTML=`<section class="empty-state client-error"><div class="empty-icon">!</div><h2>Commission unavailable</h2><p>${esc(err.message)}</p><a class="text-button" href="${location.pathname}">Go to tracker</a></section>`;}}
+async function route(){const params=new URLSearchParams(location.search),id=params.get("id"),region=params.get("region"),view=params.get("view");if(id){await clientView(id);return;}if(!currentUser){authScreen();return;}if(region){await regionPage(region);return;}if(view==="finished"){await loadCommissions();finishedHistoryPage();return;}if(view==="collect"){await loadCommissions();toCollectPage();return;}await dashboard();}
+window.addEventListener("popstate",route);
+if(!configReady)configScreen();else{const firebaseApp=initializeApp(firebaseConfig);auth=getAuth(firebaseApp);db=getFirestore(firebaseApp);const sharedId=new URLSearchParams(location.search).get("id");if(sharedId)clientView(sharedId);else onAuthStateChanged(auth,user=>{currentUser=user;if(user)route();else authScreen();});}
