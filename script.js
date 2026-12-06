@@ -282,12 +282,14 @@ function regionCard(region) {
   const items = allCommissions.filter(item => item.region === region.slug);
   const finished = items.filter(isDone).length;
   const pending = items.filter(item => !isDone(item)).length;
+  const amount = items.reduce((sum, item) => sum + getAmount(item), 0);
 
   return `
     <button class="region-card region-${region.slug}" data-region="${region.slug}">
       <span class="region-index">${String(REGIONS.indexOf(region) + 1).padStart(2, "0")}</span>
+      <span class="region-glyph">${region.slug === "mondstadt" ? "✧" : region.slug === "liyue" ? "◇" : region.slug === "inazuma" ? "♢" : region.slug === "sumeru" ? "❧" : region.slug === "fontaine" ? "♎" : region.slug === "natlan" ? "◈" : "❄"}</span>
       <span class="region-name">${esc(region.name)}</span>
-      <span class="region-count">${pending} active · ${finished} finished</span>
+      <span class="region-count">${pending} quest${pending === 1 ? "" : "s"} · ${money(amount)}</span>
       ${
         region.subs.length
           ? `<span class="subregion-list">${region.subs.map(sub => `<span>${esc(sub)}</span>`).join("")}</span>`
@@ -313,45 +315,62 @@ async function dashboard() {
     const summary = totals();
 
     appRoot.innerHTML = `
-      <section class="page-heading">
-        <div>
-          <div class="eyebrow">ADMIN DASHBOARD</div>
-          <h1>Your commissions</h1>
-          <p class="muted">Explore regions and keep your work and payments organized.</p>
+      <section class="dashboard-screen">
+        <aside class="side-rail">
+          <div class="rail-brand"><span class="rail-star">✦</span><strong>CommPulse<span>✦</span></strong></div>
+          <nav class="rail-nav" aria-label="Dashboard navigation">
+            <button class="rail-link active"><span>⌂</span> Home</button>
+            <button class="rail-link" id="rail-settings"><span>⚙</span> Settings</button>
+            <button class="rail-link" id="rail-archive"><span>▣</span> Archive</button>
+            <button class="rail-link" id="rail-about"><span>ⓘ</span> About</button>
+          </nav>
+          <div class="rail-caption">Track your<br><em>Genshin commissions</em><br>with ease!</div>
+        </aside>
+
+        <div class="dashboard-main">
+          <section class="dashboard-hero">
+            <div class="hero-compass">✧</div>
+            <div>
+              <div class="eyebrow">WELCOME, ADVENTURER</div>
+              <h1>Admin Dashboard <span>✦</span></h1>
+              <p>Manage quests, payments, and client updates</p>
+            </div>
+            <button class="btn btn-primary hero-new" id="new-commission">✦ &nbsp; New Commission</button>
+          </section>
+
+          <section class="dashboard-overview">
+            <button class="overview-card history-card" id="finished-history">
+              <span class="overview-icon">✓</span>
+              <span><span class="overview-label">FINISHED HISTORY</span><strong>${summary.finished}</strong><small>Completed commissions</small></span>
+              <b class="overview-arrow">›</b>
+            </button>
+
+            <button class="overview-card balance-card" id="to-collect">
+              <span class="overview-icon">▣</span>
+              <span><span class="overview-label">TO COLLECT</span><strong>${money(summary.toCollect)}</strong><small>Outstanding payments</small></span>
+              <b class="overview-arrow">›</b>
+            </button>
+          </section>
+
+          <div class="region-heading fantasy-heading"><span>✦</span><h2>Genshin Regions</h2><span>✦</span></div>
+          <section class="region-grid">${REGIONS.map(regionCard).join("")}</section>
         </div>
-        <button class="btn btn-primary" id="new-commission">＋ New commission</button>
-      </section>
 
-      <section class="dashboard-overview">
-        <button class="overview-card" id="finished-history">
-          <span class="overview-label">FINISHED HISTORY</span>
-          <strong>${summary.finished}</strong>
-          <small>Completed commissions · View history →</small>
-        </button>
-
-        <button class="overview-card balance-card" id="to-collect">
-          <span class="overview-label">TO COLLECT</span>
-          <strong>${money(summary.toCollect)}</strong>
-          <small>Outstanding client payments · View & share →</small>
-        </button>
-
-        <div class="overview-card collected-card">
-          <span class="overview-label">COLLECTED</span>
-          <strong>${money(summary.collected)}</strong>
-          <small>Payments received</small>
-        </div>
-      </section>
-
-      <div class="region-heading">
-        <div>
-          <div class="eyebrow">EXPLORE TEYVAT</div>
-          <h2>Commission regions</h2>
-          <p class="muted">Choose a region to view its commissions.</p>
-        </div>
-      </div>
-
-      <section class="region-grid">
-        ${REGIONS.map(regionCard).join("")}
+        <aside class="dashboard-rail">
+          <div class="paimon-orb">✦</div>
+          <section class="side-panel">
+            <div class="side-panel-heading"><span class="panel-icon">✓</span><h3>Finished History</h3><button id="rail-history">View All →</button></div>
+            <div class="history-list">
+              ${allCommissions.filter(isDone).slice(0, 5).map(item => `<div class="history-item"><span>✓</span><p>${esc(item.title || "Untitled commission")}<small>${esc(regionBySlug(item.region)?.name || "Commission")}</small></p><time>${fmtDate(item.updatedAt)}</time></div>`).join("") || `<p class="side-empty">No finished commissions yet.</p>`}
+            </div>
+          </section>
+          <section class="side-panel balance-panel">
+            <div class="side-panel-heading"><span class="panel-icon">▣</span><h3>Client Balance</h3><span class="need-pay">Need to Pay</span></div>
+            <strong class="side-balance">${money(summary.toCollect)}</strong>
+            <small>Total outstanding balance</small>
+            <button class="btn btn-primary full" id="side-collect">▣ &nbsp; Mark as Paid</button>
+          </section>
+        </aside>
       </section>
 
       ${
@@ -383,6 +402,12 @@ async function dashboard() {
 
     document.querySelector("#to-collect")
       .addEventListener("click", () => navigate({ view: "collect" }));
+
+    document.querySelector("#rail-history")?.addEventListener("click", () => navigate({ view: "finished" }));
+    document.querySelector("#side-collect")?.addEventListener("click", () => navigate({ view: "collect" }));
+    document.querySelector("#rail-archive")?.addEventListener("click", () => navigate({ view: "finished" }));
+    document.querySelector("#rail-settings")?.addEventListener("click", () => toast("Settings are coming soon."));
+    document.querySelector("#rail-about")?.addEventListener("click", () => toast("CommPulse · your commission adventure ledger."));
 
     document.querySelectorAll(".region-card").forEach(button => {
       button.addEventListener("click", () => {
