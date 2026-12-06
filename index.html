@@ -3,8 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#080b16">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101522">
   <title>CommPulse</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,51 +12,14 @@
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
-      <a class="brand" href="./" aria-label="CommPulse home">
-        <span class="brand-mark">✦</span>
-        <span>commission<span class="brand-light">.log</span></span>
-      </a>
-
-      <div class="sidebar-label">WORKSPACE</div>
-      <nav class="sidebar-nav" aria-label="Main navigation">
-        <button class="sidebar-link active" data-nav="home"><span class="nav-icon">⌂</span><span>Home</span></button>
-        <button class="sidebar-link" data-nav="collect"><span class="nav-icon">₱</span><span>To Collect</span></button>
-        <button class="sidebar-link" data-nav="finished"><span class="nav-icon">✓</span><span>Finished History</span></button>
-      </nav>
-
-      <div class="sidebar-label sidebar-label-lower">MORE</div>
-      <nav class="sidebar-nav" aria-label="More navigation">
-        <button class="sidebar-link" data-nav="settings"><span class="nav-icon">⚙</span><span>Settings</span></button>
-        <button class="sidebar-link" data-nav="about"><span class="nav-icon">i</span><span>About</span></button>
-      </nav>
-
-      <div class="sidebar-bottom">
-        <div class="sidebar-status"><span class="status-light"></span><span>Workspace online</span></div>
-        <div class="sidebar-caption">Simple progress.<br>Clear payments.</div>
-      </div>
-    </aside>
-
-    <div class="app-frame">
-      <header class="topbar">
-        <button class="mobile-menu" id="mobile-menu" aria-label="Open navigation" aria-expanded="false">☰</button>
-        <div class="topbar-context">
-          <span class="context-dot"></span>
-          <span>COMM PULSE WORKSPACE</span>
-        </div>
-        <div id="header-actions" class="header-actions"></div>
-      </header>
-
-      <main id="app" class="main-content">
-        <section class="loading-state"><div class="loader"></div><p>Loading your commission tracker...</p></section>
-      </main>
-
-      <footer class="footer"><span>COMMISSION.LOG</span><span>Built for focused nights.</span></footer>
-    </div>
+    <header class="topbar">
+      <a class="brand" href="./"><span class="brand-mark">✦</span><span>commission<span class="brand-light">.log</span></span></a>
+      <div id="header-actions" class="header-actions"></div>
+    </header>
+    <main id="app" class="main-content"><section class="loading-state"><div class="loader"></div><p>Loading your commission tracker...</p></section></main>
+    <footer class="footer"><span>COMMISSION.LOG</span><span>Simple progress. Clear payments.</span></footer>
   </div>
-
-  <div class="sidebar-scrim" id="sidebar-scrim"></div>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status"></div>
   <script type="module" src="script.js"></script>
 </body>
 </html>
