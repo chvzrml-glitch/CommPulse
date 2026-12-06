@@ -284,7 +284,7 @@ function regionCard(region) {
   const pending = items.filter(item => !isDone(item)).length;
 
   return `
-    <button class="region-card" data-region="${region.slug}">
+    <button class="region-card region-${region.slug}" data-region="${region.slug}">
       <span class="region-index">${String(REGIONS.indexOf(region) + 1).padStart(2, "0")}</span>
       <span class="region-name">${esc(region.name)}</span>
       <span class="region-count">${pending} active · ${finished} finished</span>
