@@ -563,7 +563,7 @@ function commissionCard(item, index, client = false, allowRemove = false) {
         <span class="task-region">${esc(region?.name || "Older record")}</span>
       </div>
 
-      ${item.commissionType ? `<span class="commission-type-tag">${esc(item.commissionType)}</span>` : ""}
+      ${item.commissionType ? `<span class="commission-type-tag ${item.commissionType === "WORLD QUEST" ? "type-world-quest" : item.commissionType === "EXPLORATION" ? "type-exploration" : "type-other"}">${esc(item.commissionType)}</span>` : ""}
       <h3>${esc(item.title || "Untitled commission")}</h3>
       <strong class="task-amount">${money(amount)}</strong>
 
