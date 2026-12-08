@@ -428,6 +428,8 @@ button.overview-card:hover { border-color:#81734f; transform:translateY(-2px); }
 .commission-title-row label { min-width:0; }
 .commission-title-row select { width:100%; min-height:46px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); color:var(--text); font:inherit; }
 .commission-type-tag { display:inline-flex; width:max-content; margin:0 0 9px; padding:5px 8px; border:1px solid #6b5b86; border-radius:7px; background:#302942; color:#d9c6ff; font-size:9px; font-weight:800; letter-spacing:.8px; }
+.commission-type-tag.type-world-quest { border-color:#51d9df; background:rgba(27,137,148,.22); color:#8ffcff; box-shadow:0 0 12px rgba(57,224,227,.14); }
+.commission-type-tag.type-exploration { border-color:#e6bd55; background:rgba(145,101,24,.24); color:#ffe38a; box-shadow:0 0 12px rgba(230,189,85,.14); }
 @media(max-width:520px) { .commission-title-row { grid-template-columns:minmax(112px,.8fr) minmax(0,1.5fr); gap:8px; } .commission-title-row select { padding:10px 7px; font-size:11px; } .commission-title-row input { min-width:0; } }
 
 /* Teyvat-inspired visual pass */
